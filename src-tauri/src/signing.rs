@@ -888,12 +888,22 @@ mod tests {
         assert!(rebase("start").unwrap().active);
         lab.f.run(&["config", "gpg.ssh.program", "ssh-keygen"]);
         lab.f.write(".env", "mine");
-        let error = rebase("continue").map(|state| state.detail).unwrap_err();
-        assert!(error.contains("rebase.error.recreatedFile") && error.contains(".env"), "{error}");
+        // Since Git 2.56 the commit is not in the list again: continuing makes it from what is staged.
+        let todo = fs::read_to_string(lab.f.0.join(".git/rebase-merge/git-rebase-todo")).unwrap();
+        if todo.starts_with("pick ") {
+            let error = rebase("continue").map(|state| state.detail).unwrap_err();
+            assert!(error.contains("rebase.error.recreatedFile") && error.contains(".env"), "{error}");
+            assert_eq!(fs::read_to_string(lab.f.0.join(".env")).unwrap(), "mine");
+            // Out of the way, the rebase goes on.
+            let aside = lab.folder.path().join(".env");
+            fs::rename(lab.f.0.join(".env"), &aside).unwrap();
+            assert!(!rebase("continue").unwrap().active);
+            fs::rename(&aside, lab.f.0.join(".env")).unwrap();
+        } else {
+            assert!(!rebase("continue").unwrap().active);
+        }
         assert_eq!(fs::read_to_string(lab.f.0.join(".env")).unwrap(), "mine");
-        // Out of the way, the rebase goes on.
-        fs::rename(lab.f.0.join(".env"), lab.folder.path().join(".env")).unwrap();
-        assert!(!rebase("continue").unwrap().active);
+        assert_eq!(lab.signature(&lab.f.run(&["rev-parse", "HEAD"])).unwrap().status, "verified");
         assert_eq!(lab.f.run(&["log", "--format=%s", "-2"]), "ignore\nonto");
     }
 

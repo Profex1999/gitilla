@@ -302,7 +302,7 @@ pub(crate) fn recreated_files(root: &Path) -> Result<Vec<String>, String> {
 }
 
 /// Whether the rebase stopped because Git could not create a commit, as when its signature is
-/// refused. Git then leaves the changes staged and the commit first in the list again, and
+/// refused. Git before 2.56 then leaves the changes staged and the commit first in the list again, and
 /// `--continue` always stops on those changes. `--skip` drops them and makes the commit again, so
 /// it is right only when they are exactly the ones of the commit.
 fn commit_to_retry(root: &Path) -> Result<bool, String> {
