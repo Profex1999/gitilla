@@ -9,7 +9,7 @@ import { useLayoutValue } from "./LayoutPreferences";
 import { showToast } from "./Toasts";
 import { formatRelativeTime } from "./relativeTime";
 import { nextItemIndex } from "./keyboard";
-import { ProviderBadge, type PipelineProvider, type UnifiedRemote } from "./PipelineShared";
+import { ProviderBadge, type UnifiedRemote } from "./PipelineShared";
 import { useGitHubPreferences } from "./githubPreferences";
 import { useGitLabPreferences } from "./gitlabPreferences";
 import { useForgejoPreferences } from "./forgejoPreferences";
@@ -29,6 +29,7 @@ import {
   type IssueDetail,
   type IssueJumpTarget,
   type IssueLabel,
+  type IssueProvider,
   type IssuePage,
   type IssueQuery,
   type IssueStateFilter,
@@ -36,6 +37,8 @@ import {
 } from "./issues";
 import "./GitLab.css";
 import "./IssuesPanel.css";
+
+type IssueRemote = UnifiedRemote & { provider: IssueProvider };
 
 const selectionStorageKey = "gitilla.issuesSelection";
 const MAX_CACHED_DETAILS = 30;
@@ -52,7 +55,7 @@ function sameLabelArray(a: IssueLabel[], b: IssueLabel[]): boolean {
   return a.length === b.length && a.every((v, i) => v.name === b[i].name && v.color === b[i].color && v.description === b[i].description);
 }
 
-function readSavedSelection(repositoryPath: string): { provider: PipelineProvider; remote: string } | null {
+function readSavedSelection(repositoryPath: string): { provider: IssueProvider; remote: string } | null {
   try {
     const parsed = JSON.parse(localStorage.getItem(selectionStorageKey) ?? "null");
     const entry = parsed?.[repositoryPath];
@@ -63,7 +66,7 @@ function readSavedSelection(repositoryPath: string): { provider: PipelineProvide
   return null;
 }
 
-function saveSelection(repositoryPath: string, provider: PipelineProvider, remote: string) {
+function saveSelection(repositoryPath: string, provider: IssueProvider, remote: string) {
   try {
     const parsed = JSON.parse(localStorage.getItem(selectionStorageKey) ?? "{}");
     const next = parsed && typeof parsed === "object"
@@ -102,7 +105,7 @@ function setBoundedDetail(map: Map<string, IssueDetail>, key: string, value: Iss
   }
 }
 
-function formatErrorMessage(provider: PipelineProvider, error: ForgeIssueError, t: (key: string, params?: Record<string, string | number>) => string): string {
+function formatErrorMessage(provider: IssueProvider, error: ForgeIssueError, t: (key: string, params?: Record<string, string | number>) => string): string {
   const prefix = provider === "github" ? "github.error." : provider === "forgejo" ? "forgejo.error." : "gitlab.error.";
   const key = `${prefix}${error.code}`;
   const translated = t(key);
@@ -155,7 +158,7 @@ export default function IssuesPanel({
   const ghPreferences = useGitHubPreferences();
   const fjPreferences = useForgejoPreferences();
   const [listSize, setListSize] = useLayoutValue("issuesListSize");
-  const [pickedRemote, setPickedRemote] = useState<{ provider: PipelineProvider; remote: string } | null>(() => readSavedSelection(repositoryPath));
+  const [pickedRemote, setPickedRemote] = useState<{ provider: IssueProvider; remote: string } | null>(() => readSavedSelection(repositoryPath));
   const [glRemotes, setGlRemotes] = useState<GitLabRemote[] | null>(null);
   const [ghRemotes, setGhRemotes] = useState<GitHubRemote[] | null>(null);
   const [fjRemotes, setFjRemotes] = useState<ForgejoRemote[] | null>(null);
@@ -257,8 +260,8 @@ export default function IssuesPanel({
 
   const remotesLoaded = glRemotes !== null && ghRemotes !== null && fjRemotes !== null;
 
-  const unifiedRemotes = useMemo<UnifiedRemote[]>(() => {
-    const list: UnifiedRemote[] = [];
+  const unifiedRemotes = useMemo<IssueRemote[]>(() => {
+    const list: IssueRemote[] = [];
     for (const r of ghRemotes ?? []) {
       const inst = savedGh?.bindings[r.name] ?? r.instance;
       if (inst) list.push({ provider: "github", name: r.name, host: r.host, project: r.project, instance: inst });
@@ -278,7 +281,7 @@ export default function IssuesPanel({
     return list;
   }, [ghRemotes, glRemotes, fjRemotes, savedGh, savedGl, savedFj]);
 
-  const activeRemote = useMemo<UnifiedRemote | undefined>(() => {
+  const activeRemote = useMemo<IssueRemote | undefined>(() => {
     if (jumpTarget?.remote) {
       const exact = unifiedRemotes.find((u) => u.name === jumpTarget.remote && (!jumpTarget.provider || u.provider === jumpTarget.provider));
       if (exact) return exact;

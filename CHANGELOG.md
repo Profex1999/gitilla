@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **SSH commit signing**: "Signed commit" in the commit options now signs the commits of a repository with the SSH key of its Git account, also when a local SSH agent holds the key. Gitilla sets Git's own signing options, so merges, rebases, and Git in the terminal sign too; turning it off brings back the previous ones. A signing setup you already have is used as it is.
 - **Commit signatures in the graph**: signed commits show a shield, green when the signature is verified and its key belongs to the author, and red when it is not valid, with the signer and the key in its tooltip and in the commit details. It can be turned off in Settings › Graph.
+- **Bitbucket Cloud pull requests**: connect an API token (stored in the OS keychain) in Settings → Pipelines → Bitbucket to browse and filter pull requests, read their descriptions and comments, and check out their branches. Writing comments and checking out pull requests from forks are not supported yet.
 
 ### Fixed
 

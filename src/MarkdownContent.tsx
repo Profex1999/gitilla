@@ -9,7 +9,7 @@ import "./MarkdownContent.css";
 
 export type MarkdownImageContext = {
   baseUrl?: string;
-  provider?: "github" | "gitlab" | "forgejo";
+  provider?: "github" | "gitlab" | "forgejo" | "bitbucket";
   instance?: string;
 };
 

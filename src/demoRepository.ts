@@ -553,7 +553,7 @@ mockIPC(
     if (command === "request_notification_permission" || command === "send_desktop_notification") return null;
     if (command.startsWith("plugin:menu|") || command.startsWith("plugin:window|")) return;
 
-    if (command === "github_remotes" || command === "forgejo_remotes" || command === "repository_worktree_copy_candidates") return [];
+    if (command === "github_remotes" || command === "forgejo_remotes" || command === "bitbucket_remotes" || command === "repository_worktree_copy_candidates") return [];
     if (command === "repository_worktree_suggestion") return REPO_MAIN + ".worktrees/" + String(values.name).split("/").join("-");
     if (command === "gitlab_issues") {
       const q = (values.query ?? {}) as { state?: string; search?: string };

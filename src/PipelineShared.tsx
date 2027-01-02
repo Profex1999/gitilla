@@ -9,7 +9,7 @@ import { safeGitHubUrl } from "./github";
 import { safeForgejoUrl } from "./forgejo";
 import { sortTagNames } from "./tagOrder";
 
-export type PipelineProvider = "github" | "gitlab" | "forgejo";
+export type PipelineProvider = "github" | "gitlab" | "forgejo" | "bitbucket";
 
 export type UnifiedRemote = {
   provider: PipelineProvider;
@@ -66,8 +66,8 @@ export function Status({ status, compact = false, size }: { status: string; comp
 }
 
 export function ProviderBadge({ provider }: { provider: PipelineProvider }) {
-  const title = provider === "github" ? "GitHub Actions" : provider === "forgejo" ? "Forgejo / Gitea Actions" : "GitLab CI";
-  const label = provider === "github" ? "GH" : provider === "forgejo" ? "FJ" : "GL";
+  const title = provider === "github" ? "GitHub Actions" : provider === "forgejo" ? "Forgejo / Gitea Actions" : provider === "bitbucket" ? "Bitbucket" : "GitLab CI";
+  const label = provider === "github" ? "GH" : provider === "forgejo" ? "FJ" : provider === "bitbucket" ? "BB" : "GL";
   return (
     <span className="pipeline-provider-badge" data-provider={provider} title={title}>
       {label}

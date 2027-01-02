@@ -4,6 +4,8 @@ import { useI18n } from "./i18n";
 import { normalizeInstance } from "./gitlab";
 import { gitHubError, type GitHubUser } from "./github";
 import { forgejoError, normalizeForgejoInstance, type ForgejoUser } from "./forgejo";
+import { bitbucketError, bitbucketInstance, inOrder, type BitbucketUser } from "./bitbucket";
+import { setBitbucketAccount, useBitbucketAccount } from "./bitbucketPreferences";
 import { updateGitHubPreferences, useGitHubPreferences } from "./githubPreferences";
 import { useGitLabPreferences } from "./gitlabPreferences";
 import { updateForgejoPreferences, useForgejoPreferences } from "./forgejoPreferences";
@@ -12,7 +14,7 @@ import CopyButton from "./CopyButton";
 import { Icon } from "./WorkspaceControls";
 import "./GitLab.css";
 
-export type PipelineProviderTab = "github" | "gitlab" | "forgejo";
+export type PipelineProviderTab = "github" | "gitlab" | "forgejo" | "bitbucket";
 
 let preferredProvider: PipelineProviderTab | null = null;
 export function setPreferredPipelineSettingsProvider(provider: PipelineProviderTab) {
@@ -254,11 +256,86 @@ function ForgejoSettingsPanel() {
   </>;
 }
 
+function BitbucketSettingsPanel() {
+  const { t } = useI18n();
+  const account = useBitbucketAccount();
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null);
+
+  async function run(action: () => Promise<void>, done: string) {
+    if (busy) return;
+    setBusy(true); setFeedback(null);
+    try {
+      await inOrder(action);
+      setFeedback({ error: false, text: done });
+    } catch (error) {
+      setFeedback({ error: true, text: `bitbucket.error.${bitbucketError(error).code}` });
+    } finally {
+      setBusy(false);
+    }
+  }
+  const connect = () => run(async () => {
+    const user = await invoke<BitbucketUser>("bitbucket_connect", { token: token.trim() });
+    setToken("");
+    setBitbucketAccount(user);
+  }, "bitbucketSettings.verified");
+  const disconnect = () => run(async () => {
+    await invoke("bitbucket_disconnect");
+    setToken("");
+    setBitbucketAccount(null);
+  }, "bitbucketSettings.disconnected");
+
+  return <>
+    <p>{t("bitbucketSettings.explanation")}</p>
+    <form onSubmit={(event) => { event.preventDefault(); void connect(); }}>
+      <fieldset disabled={busy}>
+        <label>
+          {t("bitbucketSettings.tokenLabel")}
+          <input
+            type="password"
+            required
+            value={token}
+            onChange={(event) => setToken(event.target.value)}
+            autoComplete="new-password"
+            spellCheck={false}
+          />
+          <small>{t("bitbucketSettings.tokenHint")}</small>
+        </label>
+        <button type="submit" className="primary">
+          {t(busy ? "forgejoSettings.connecting" : "forgejoSettings.verifyAndConnect")}
+        </button>
+      </fieldset>
+    </form>
+    {feedback && (
+      <p role={feedback.error ? "alert" : "status"} className={feedback.error ? "gitlab-error" : "gitlab-feedback"}>
+        {t(feedback.text)}
+      </p>
+    )}
+    <p>{t("bitbucketSettings.keychainNote")}</p>
+    {account && (
+      <div className="gitlab-connections">
+        <div className="gitlab-connection">
+          <Icon name="git-pull-request" />
+          <div>
+            <strong>{bitbucketInstance}</strong>
+            <small>{account.name} · @{account.username}</small>
+          </div>
+          <button type="button" disabled={busy} onClick={() => void disconnect()}>
+            {t("forgejoSettings.disconnect")}
+          </button>
+        </div>
+      </div>
+    )}
+  </>;
+}
+
 export default function PipelineSettings() {
   const { t } = useI18n();
   const { connections: ghConnections } = useGitHubPreferences();
   const { connections: glConnections } = useGitLabPreferences();
   const { connections: fjConnections } = useForgejoPreferences();
+  const bbAccount = useBitbucketAccount();
   const [provider, setProvider] = useState<PipelineProviderTab>(() => {
     if (preferredProvider) {
       const picked = preferredProvider;
@@ -268,6 +345,7 @@ export default function PipelineSettings() {
     if (ghConnections.length > 0) return "github";
     if (glConnections.length > 0) return "gitlab";
     if (fjConnections.length > 0) return "forgejo";
+    if (bbAccount) return "bitbucket";
     return "github";
   });
 
@@ -290,12 +368,18 @@ export default function PipelineSettings() {
           <span>Forgejo / Gitea</span>
           {fjConnections.length > 0 && <span className="pipeline-provider-dot" aria-hidden="true" />}
         </button>
+        <button type="button" aria-pressed={provider === "bitbucket"} onClick={() => setProvider("bitbucket")}>
+          <span>Bitbucket</span>
+          {bbAccount && <span className="pipeline-provider-dot" aria-hidden="true" />}
+        </button>
       </div>
       {provider === "github"
         ? <GitHubSettingsPanel />
         : provider === "forgejo"
           ? <ForgejoSettingsPanel />
-          : <GitLabSettings embedded />}
+          : provider === "bitbucket"
+            ? <BitbucketSettingsPanel />
+            : <GitLabSettings embedded />}
     </div>
   );
 }

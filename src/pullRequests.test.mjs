@@ -62,10 +62,12 @@ test("prRefPrefix and prCommands match each provider", () => {
   assert.equal(prRefPrefix("gitlab"), "!");
   assert.equal(prRefPrefix("github"), "#");
   assert.equal(prRefPrefix("forgejo"), "#");
+  assert.equal(prRefPrefix("bitbucket"), "#");
 
   assert.equal(prCommands("gitlab").list, "gitlab_pr_list");
   assert.equal(prCommands("github").updateComment, "github_pr_comment_update");
   assert.equal(prCommands("forgejo").deleteComment, "forgejo_pr_comment_delete");
+  assert.equal(prCommands("bitbucket").detail, "bitbucket_pr_detail");
 });
 
 test("filterPullRequestsLocally filters by search, author, reviewer, and branch", () => {

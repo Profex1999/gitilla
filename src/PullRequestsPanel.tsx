@@ -15,9 +15,11 @@ import { setPreferredPipelineSettingsProvider } from "./PipelineSettings";
 import { useGitHubPreferences } from "./githubPreferences";
 import { useGitLabPreferences } from "./gitlabPreferences";
 import { useForgejoPreferences } from "./forgejoPreferences";
+import { useBitbucketAccount } from "./bitbucketPreferences";
 import { gitLabError, type GitLabRemote } from "./gitlab";
 import { type GitHubRemote } from "./github";
 import { type ForgejoRemote } from "./forgejo";
+import { bitbucketInstance, usableRemotes, type BitbucketRemote } from "./bitbucket";
 import { gitPreferences } from "./gitPreferences";
 import type { RemoteInfo } from "./RemoteDialog";
 import MarkdownContent from "./MarkdownContent";
@@ -86,11 +88,15 @@ function freeName(base: string, taken: string[]) {
   for (let index = 2; ; index++) if (!taken.includes(`${clean}-${index}`)) return `${clean}-${index}`;
 }
 
+function isProvider(value: unknown): value is PipelineProvider {
+  return value === "github" || value === "gitlab" || value === "forgejo" || value === "bitbucket";
+}
+
 function readSavedSelection(repositoryPath: string): { provider: PipelineProvider; remote: string } | null {
   try {
     const parsed = JSON.parse(localStorage.getItem(selectionStorageKey) ?? "null");
     const entry = parsed?.[repositoryPath];
-    if (entry && (entry.provider === "github" || entry.provider === "gitlab" || entry.provider === "forgejo") && typeof entry.remote === "string") {
+    if (entry && isProvider(entry.provider) && typeof entry.remote === "string") {
       return entry;
     }
   } catch { /* ignore */ }
@@ -123,7 +129,7 @@ function formatErrorMessage(
   t: (key: string, params?: Record<string, string | number>) => string,
   fallbackKey: string,
 ): string {
-  const prefix = provider === "github" ? "github.error." : provider === "forgejo" ? "forgejo.error." : "gitlab.error.";
+  const prefix = provider === "github" ? "github.error." : provider === "forgejo" ? "forgejo.error." : provider === "bitbucket" ? "bitbucket.error." : "gitlab.error.";
   const key = `${prefix}${error.code}`;
   const translated = t(key);
   return translated !== key ? translated : t(fallbackKey);
@@ -185,11 +191,15 @@ export default function PullRequestsPanel({
   const glPreferences = useGitLabPreferences();
   const ghPreferences = useGitHubPreferences();
   const fjPreferences = useForgejoPreferences();
+  // A new object on every connect, so the effects below also retry after a token is replaced for the same user.
+  const bbAccount = useBitbucketAccount();
+  const bbUsername = bbAccount?.username ?? "";
   const [listSize, setListSize] = useLayoutValue("pullRequestsListSize");
   const [pickedRemote, setPickedRemote] = useState<{ provider: PipelineProvider; remote: string } | null>(() => readSavedSelection(repositoryPath));
   const [glRemotes, setGlRemotes] = useState<GitLabRemote[] | null>(null);
   const [ghRemotes, setGhRemotes] = useState<GitHubRemote[] | null>(null);
   const [fjRemotes, setFjRemotes] = useState<ForgejoRemote[] | null>(null);
+  const [bbRemotes, setBbRemotes] = useState<BitbucketRemote[] | null>(null);
   const [discoveryError, setDiscoveryError] = useState<ForgePullRequestError | null>(null);
 
   const [stateFilter, setStateFilter] = useState<PullRequestStateFilter>("open");
@@ -322,12 +332,14 @@ export default function PullRequestsPanel({
       invoke<GitLabRemote[]>("gitlab_remotes", { path: repositoryPath, instances: JSON.parse(glInstancesKey) }),
       invoke<GitHubRemote[]>("github_remotes", { path: repositoryPath, instances: JSON.parse(ghInstancesKey) }),
       invoke<ForgejoRemote[]>("forgejo_remotes", { path: repositoryPath, instances: JSON.parse(fjInstancesKey) }),
-    ]).then(([glRes, ghRes, fjRes]) => {
+      invoke<BitbucketRemote[]>("bitbucket_remotes", { path: repositoryPath }),
+    ]).then(([glRes, ghRes, fjRes, bbRes]) => {
       if (!active) return;
       if (glRes.status === "fulfilled") setIfJsonChanged(setGlRemotes, glRes.value);
       if (ghRes.status === "fulfilled") setIfJsonChanged(setGhRemotes, ghRes.value);
       if (fjRes.status === "fulfilled") setIfJsonChanged(setFjRemotes, fjRes.value);
-      if (glRes.status === "rejected" && ghRes.status === "rejected" && fjRes.status === "rejected") {
+      if (bbRes.status === "fulfilled") setIfJsonChanged(setBbRemotes, bbRes.value);
+      if (glRes.status === "rejected" && ghRes.status === "rejected" && fjRes.status === "rejected" && bbRes.status === "rejected") {
         setDiscoveryError(forgePullRequestError(ghRes.reason));
       } else {
         discoveredKeyRef.current = discoveryKey;
@@ -335,12 +347,13 @@ export default function PullRequestsPanel({
         if (glRes.status === "rejected") setIfJsonChanged(setGlRemotes, []);
         if (ghRes.status === "rejected") setIfJsonChanged(setGhRemotes, []);
         if (fjRes.status === "rejected") setIfJsonChanged(setFjRemotes, []);
+        if (bbRes.status === "rejected") setIfJsonChanged(setBbRemotes, []);
       }
     });
     return () => { active = false; };
   }, [repositoryPath, visible, glInstancesKey, ghInstancesKey, fjInstancesKey, discoveryKey]);
 
-  const remotesLoaded = glRemotes !== null && ghRemotes !== null && fjRemotes !== null;
+  const remotesLoaded = glRemotes !== null && ghRemotes !== null && fjRemotes !== null && bbRemotes !== null;
 
   const unifiedRemotes = useMemo<UnifiedRemote[]>(() => {
     const list: UnifiedRemote[] = [];
@@ -360,8 +373,13 @@ export default function PullRequestsPanel({
         list.push({ provider: "forgejo", name: r.name, host: r.host, project: r.project, instance: inst });
       }
     }
+    if (bbUsername) {
+      for (const r of bbRemotes ?? []) {
+        list.push({ provider: "bitbucket", name: r.name, host: "bitbucket.org", project: r.project, instance: bitbucketInstance });
+      }
+    }
     return list;
-  }, [glRemotes, ghRemotes, fjRemotes, savedGl, savedGh, savedFj]);
+  }, [glRemotes, ghRemotes, fjRemotes, bbRemotes, bbUsername, savedGl, savedGh, savedFj]);
 
   const activeRemote = useMemo<UnifiedRemote | undefined>(() => {
     if (pickedRemote) {
@@ -380,11 +398,13 @@ export default function PullRequestsPanel({
       const match = unifiedRemotes.find((u) => u.provider === "forgejo" && u.name === savedFj.remote);
       if (match) return match;
     }
-    return unifiedRemotes.find((u) => u.name === "origin") ?? unifiedRemotes[0];
-  }, [unifiedRemotes, pickedRemote, savedGl, savedGh, savedFj]);
+    const candidates = usableRemotes(unifiedRemotes, !!bbUsername);
+    return candidates.find((u) => u.name === "origin") ?? candidates[0];
+  }, [unifiedRemotes, pickedRemote, savedGl, savedGh, savedFj, bbUsername]);
 
   const connectedUsername = useMemo(() => {
-    if (!activeRemote) return null;
+    // Without a name to match, every comment control stays hidden: Bitbucket is read-only here.
+    if (!activeRemote || activeRemote.provider === "bitbucket") return null;
     if (activeRemote.provider === "gitlab") {
       return glPreferences.connections.find((c) => c.instance === activeRemote.instance)?.username ?? null;
     }
@@ -397,7 +417,8 @@ export default function PullRequestsPanel({
   const activeProvider = activeRemote?.provider ?? null;
   const activeRemoteName = activeRemote?.name ?? "";
   const activeInstance = activeRemote?.instance ?? "";
-  const remoteKey = activeProvider ? `${activeProvider}:${activeRemoteName}:${activeInstance}` : "";
+  // The Bitbucket user is part of the key, so another account never sees what the previous one loaded.
+  const remoteKey = activeProvider ? `${activeProvider}:${activeRemoteName}:${activeInstance}${activeProvider === "bitbucket" ? `:${bbUsername}` : ""}` : "";
   activeTargetRef.current = { remoteKey, selectedNumber };
 
   useEffect(() => {
@@ -457,7 +478,7 @@ export default function PullRequestsPanel({
     ? JSON.stringify([repositoryPath, remoteKey, stateFilter, debouncedSearch, authorFilter, reviewerFilter, branchFilter, pageNumber])
     : "";
   const listFetchSig = listQueryKey
-    ? `${listQueryKey}|${glInstancesKey}|${ghInstancesKey}|${fjInstancesKey}|${refreshTick}|${refreshRevision}`
+    ? `${listQueryKey}|${glInstancesKey}|${ghInstancesKey}|${fjInstancesKey}|${bbUsername}|${refreshTick}|${refreshRevision}`
     : "";
   const page = pageState && pageState.key === listQueryKey ? pageState.value : null;
   const listPending = Boolean(remoteKey) && !page && !listError;
@@ -517,7 +538,7 @@ export default function PullRequestsPanel({
       .finally(() => {
         if (listRequestId.current === reqId) setListLoading(false);
       });
-  }, [visible, activeProvider, activeRemoteName, activeInstance, remoteKey, repositoryPath, stateFilter, debouncedSearch, authorFilter, reviewerFilter, branchFilter, pageNumber, githubSearchFiltered, listQueryKey, listFetchSig]);
+  }, [visible, activeProvider, activeRemoteName, activeInstance, remoteKey, repositoryPath, stateFilter, debouncedSearch, authorFilter, reviewerFilter, branchFilter, pageNumber, githubSearchFiltered, listQueryKey, listFetchSig, bbAccount]);
 
   const isTypingSearch = searchInput.trim() !== debouncedSearch;
 
@@ -550,7 +571,7 @@ export default function PullRequestsPanel({
       return;
     }
     const cacheKey = `${remoteKey}#${selectedNumber}`;
-    const detailFetchSig = `${cacheKey}|${glInstancesKey}|${ghInstancesKey}|${fjInstancesKey}|${refreshTick}|${refreshRevision}`;
+    const detailFetchSig = `${cacheKey}|${glInstancesKey}|${ghInstancesKey}|${fjInstancesKey}|${bbUsername}|${refreshTick}|${refreshRevision}`;
     const cached = detailCache.current.get(cacheKey);
     if (cached) {
       setDetailState((prev) => (prev && prev.key === remoteKey && prev.value === cached ? prev : { key: remoteKey, value: cached }));
@@ -615,7 +636,7 @@ export default function PullRequestsPanel({
       .finally(() => {
         if (detailRequestId.current === reqId) setDetailLoading(false);
       });
-  }, [visible, activeProvider, activeRemoteName, activeInstance, remoteKey, repositoryPath, selectedNumber, glInstancesKey, ghInstancesKey, fjInstancesKey, refreshTick, refreshRevision]);
+  }, [visible, activeProvider, activeRemoteName, activeInstance, remoteKey, repositoryPath, selectedNumber, glInstancesKey, ghInstancesKey, fjInstancesKey, bbUsername, bbAccount, refreshTick, refreshRevision]);
 
   const mutateDetailFor = useCallback((
     targetRemoteKey: string,
@@ -694,8 +715,15 @@ export default function PullRequestsPanel({
     );
   };
 
+  // shortcut: a fork's branch is not on this remote; add the fork as a remote, as for GitLab, to check it out.
+  const isBitbucketFork = (request: PullRequestSummary | null) =>
+    activeRemote?.provider === "bitbucket"
+    && request !== null
+    && request.sourceProjectId !== request.targetProjectId;
+  const forkUnavailable = isBitbucketFork(selectedSummary);
+
   async function checkoutPullRequest(request: PullRequestSummary) {
-    if (!activeRemote || bare || busy || checkoutBusy || operation.current) return;
+    if (!activeRemote || isBitbucketFork(request) || bare || busy || checkoutBusy || operation.current) return;
     const target = { path: repositoryPath, remote: activeRemote.name, instance: activeRemote.instance };
     operation.current = true;
     onBusyChange(true);
@@ -724,7 +752,7 @@ export default function PullRequestsPanel({
         onClose();
         return;
       }
-      if (request.sourceProjectId !== null && request.targetProjectId !== null && request.sourceProjectId !== request.targetProjectId) {
+      if (activeRemote.provider === "gitlab" && request.sourceProjectId !== null && request.targetProjectId !== null && request.sourceProjectId !== request.targetProjectId) {
         const source = await invoke<ProjectRemote>("gitlab_project_remote", { target, projectId: request.sourceProjectId });
         const existing = remotes.find((item) => [source.http_url_to_repo, source.ssh_url_to_repo].some((url) => sameRepository(item.fetchUrl, url)));
         if (existing) remote = existing.name;
@@ -742,7 +770,7 @@ export default function PullRequestsPanel({
         name: `${remote}/${request.sourceBranch}`,
         newName: "",
       });
-      showToast({ text: t("gitlabRemotes.checkedOut", { iid: request.number, branch: result.branch ?? request.sourceBranch }) });
+      showToast({ text: t(activeRemote.provider === "bitbucket" ? "github.pullCheckedOut" : "gitlabRemotes.checkedOut", { iid: request.number, branch: result.branch ?? request.sourceBranch }) });
       onClose();
     } catch (cause) {
       const glErr = gitLabError(cause);
@@ -983,12 +1011,14 @@ export default function PullRequestsPanel({
     : t("pullRequests.title");
   const canWrite = Boolean(connectedUsername);
   const totalComments = detail ? countDiscussionComments(detail.discussions) : 0;
-  const checkoutDisabled = bare || busy || checkoutBusy || !selectedSummary;
+  const checkoutDisabled = bare || busy || checkoutBusy || forkUnavailable || !selectedSummary;
   const checkoutTitle = bare
     ? t("issues.actions.bareDisabled")
     : busy || checkoutBusy
       ? t("issues.actions.busyDisabled")
-      : t("pullRequests.actions.checkoutHint");
+      : forkUnavailable
+        ? t("bitbucket.forkCheckoutUnavailable")
+        : t("pullRequests.actions.checkoutHint");
 
   const composerMentions = useMemo<ComposerMention[]>(() => {
     const map = new Map<string, ComposerMention>();
@@ -1031,8 +1061,9 @@ export default function PullRequestsPanel({
 
   const openForgeSettings = useCallback(() => {
     if (activeRemote) setPreferredPipelineSettingsProvider(activeRemote.provider);
+    else if (bbRemotes && bbRemotes.length > 0) setPreferredPipelineSettingsProvider("bitbucket");
     onSettings();
-  }, [activeRemote, onSettings]);
+  }, [activeRemote, bbRemotes, onSettings]);
 
   const uploadFiles = useCallback(async (files: File[]): Promise<string[]> => {
     if (!activeRemote || activeRemote.provider !== "gitlab") return [];
@@ -1261,8 +1292,14 @@ export default function PullRequestsPanel({
 
             {listError && (
               <div className="pr-error" role="alert">
-                {formatErrorMessage(activeRemote.provider, listError, t, "pullRequests.error.loadFailed")}
+                <div>{formatErrorMessage(activeRemote.provider, listError, t, "pullRequests.error.loadFailed")}</div>
                 {listError.reason && <pre>{listError.reason}</pre>}
+                {(listError.code === "not_connected" || listError.code === "unauthorized") && (
+                  <button type="button" className="pr-action-btn" onClick={openForgeSettings}>
+                    <Icon name="settings-2" size={12} />
+                    <span>{t("pullRequests.connect.openSettings")}</span>
+                  </button>
+                )}
               </div>
             )}
 
@@ -1348,7 +1385,7 @@ export default function PullRequestsPanel({
                     onChange={(event) => {
                       const [provider, ...rest] = event.target.value.split(":");
                       const name = rest.join(":");
-                      if (provider === "github" || provider === "gitlab" || provider === "forgejo") {
+                      if (isProvider(provider)) {
                         setPickedRemote({ provider, remote: name });
                         saveSelection(repositoryPath, provider, name);
                       }
@@ -1740,7 +1777,7 @@ export default function PullRequestsPanel({
                             onUploadFiles={uploadFiles}
                           />
                         </div>
-                      ) : (
+                      ) : activeRemote.provider !== "bitbucket" && (
                         <div className="pr-readonly-note">
                           <span>{t("pullRequests.composer.connectToComment")}</span>
                           <button type="button" className="pr-action-btn" onClick={openForgeSettings}>

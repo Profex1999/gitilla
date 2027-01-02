@@ -1,6 +1,6 @@
 import type { IssueLabel, IssueProvider, IssueUser } from "./issues";
 
-export type PullRequestProvider = IssueProvider;
+export type PullRequestProvider = IssueProvider | "bitbucket";
 export type PullRequestStateFilter = "open" | "merged" | "closed" | "all";
 export type PullRequestUser = IssueUser;
 export type PullRequestLabel = IssueLabel;
@@ -103,6 +103,16 @@ export function prCommands(provider: PullRequestProvider): {
       createComment: "forgejo_pr_comment_create",
       updateComment: "forgejo_pr_comment_update",
       deleteComment: "forgejo_pr_comment_delete",
+    };
+  }
+  if (provider === "bitbucket") {
+    // Read-only: the panel offers no way to write a comment.
+    return {
+      list: "bitbucket_pr_list",
+      detail: "bitbucket_pr_detail",
+      createComment: "",
+      updateComment: "",
+      deleteComment: "",
     };
   }
   return {

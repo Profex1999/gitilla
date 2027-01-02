@@ -5,11 +5,10 @@ import { useGitHubPreferences } from "./githubPreferences";
 import { useGitLabPreferences } from "./gitlabPreferences";
 import { useForgejoPreferences } from "./forgejoPreferences";
 import { Icon } from "./WorkspaceControls";
-import type { PipelineProvider } from "./PipelineShared";
 import { cloneProtocols, filterRepositories, matchesRepository, repositoryVisibility, type RemoteRepository } from "./cloneHelpers";
 
 type Page = { items: RemoteRepository[]; nextPage: number | null };
-type Connection = { provider: PipelineProvider; instance: string; username: string };
+type Connection = { provider: keyof typeof names; instance: string; username: string };
 const names = { github: "GitHub", gitlab: "GitLab", forgejo: "Forgejo / Gitea" };
 const icons = { github: "github", gitlab: "git-merge", forgejo: "git-fork" };
 

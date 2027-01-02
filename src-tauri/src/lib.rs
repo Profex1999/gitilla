@@ -2,6 +2,7 @@
 mod app_error;
 mod activity;
 mod ai_secrets;
+mod bitbucket;
 mod branches;
 mod clone;
 mod commit;
@@ -2162,6 +2163,7 @@ pub fn run() {
         .manage(gitlab::GitLab::new())
         .manage(forgejo::Forgejo::new())
         .manage(issues::IssueImages::default())
+        .manage(bitbucket::Bitbucket::default())
         .manage(undo::Journal::default())
         .manage(std::sync::Arc::new(workflows::WorkflowRunner::default()))
         .manage(std::sync::Arc::new(commit_message::CommitMessages::default()))
@@ -2230,6 +2232,11 @@ pub fn run() {
             forgejo::forgejo_pr_comment_create,
             forgejo::forgejo_pr_comment_update,
             forgejo::forgejo_pr_comment_delete,
+            bitbucket::bitbucket_connect,
+            bitbucket::bitbucket_disconnect,
+            bitbucket::bitbucket_remotes,
+            bitbucket::bitbucket_pr_list,
+            bitbucket::bitbucket_pr_detail,
             forgejo::forgejo_connect,
             forgejo::forgejo_repositories,
             forgejo::forgejo_verify,

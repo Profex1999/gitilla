@@ -143,6 +143,80 @@ pub fn matches_branch_filter(summary: &PullRequestSummary, raw_filter: &str) -> 
     true
 }
 
+/// Whether the query narrows the list by anything besides its state.
+pub fn has_local_filter(query: &PullRequestQuery) -> bool {
+    [&query.search, &query.author, &query.reviewer, &query.branch]
+        .iter()
+        .any(|value| !value.trim().is_empty())
+}
+
+/// Applies the search, author, reviewer, and branch filters, for providers whose API cannot.
+pub fn matches_query(item: &PullRequestSummary, query: &PullRequestQuery) -> bool {
+    let search_lc = query.search.trim().to_ascii_lowercase();
+    let author_lc = query.author.trim().to_ascii_lowercase();
+    let reviewer_lc = query.reviewer.trim().to_ascii_lowercase();
+    if !author_lc.is_empty()
+        && !item
+            .author
+            .as_ref()
+            .is_some_and(|u| u.username.to_ascii_lowercase() == author_lc)
+    {
+        return false;
+    }
+    if reviewer_lc == "__none__" && !item.reviewers.is_empty() {
+        return false;
+    }
+    if !reviewer_lc.is_empty()
+        && reviewer_lc != "__none__"
+        && !item
+            .reviewers
+            .iter()
+            .any(|u| u.username.to_ascii_lowercase() == reviewer_lc)
+    {
+        return false;
+    }
+    if !matches_branch_filter(item, &query.branch) {
+        return false;
+    }
+    if !search_lc.is_empty() {
+        let reviewers = item
+            .reviewers
+            .iter()
+            .map(|r| r.username.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let labels = item
+            .labels
+            .iter()
+            .map(|l| l.name.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let hay = format!(
+            "#{} !{} {} {} {} {} {} {} {}",
+            item.number,
+            item.number,
+            item.title,
+            item.source_branch,
+            item.target_branch,
+            item.author
+                .as_ref()
+                .map(|u| u.username.as_str())
+                .unwrap_or(""),
+            item.author
+                .as_ref()
+                .and_then(|u| u.name.as_deref())
+                .unwrap_or(""),
+            reviewers,
+            labels,
+        )
+        .to_ascii_lowercase();
+        if !hay.contains(&search_lc) {
+            return false;
+        }
+    }
+    true
+}
+
 /// Validates and returns a trimmed non-empty comment body, preserving internal formatting/newlines.
 pub fn validate_comment_body(raw: &str) -> Option<String> {
     if raw.trim().is_empty() {

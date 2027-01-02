@@ -51,7 +51,7 @@ pub struct ApiError {
 }
 
 impl ApiError {
-    fn new(code: &str) -> Self {
+    pub(crate) fn new(code: &str) -> Self {
         Self {
             code: code.into(),
             retry_after: None,
@@ -68,7 +68,7 @@ impl ApiError {
     }
 }
 
-type Result<T> = std::result::Result<T, ApiError>;
+pub(crate) type Result<T> = std::result::Result<T, ApiError>;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Target {
@@ -324,32 +324,36 @@ pub struct JobLog {
 }
 
 #[derive(Debug)]
-struct Response {
-    headers: HashMap<String, String>,
-    body: Vec<u8>,
-    truncated: bool,
+pub(crate) struct Response {
+    pub(crate) headers: HashMap<String, String>,
+    pub(crate) body: Vec<u8>,
+    pub(crate) truncated: bool,
 }
 
 // --- Keychain storage for Personal Access Tokens ---
 
-fn valid_token(token: &str) -> bool {
+pub(crate) fn valid_token(token: &str) -> bool {
     (8..=512).contains(&token.len())
         && token
             .bytes()
             .all(|c| c.is_ascii_graphic() && c != b'"' && c != b'\\')
 }
 
-fn keychain_entry(service: &str, instance: &str) -> Result<keyring::Entry> {
-    keyring::Entry::new(service, &format!("{KEYCHAIN_ACCOUNT_PREFIX}{instance}"))
+fn keychain_account(instance: &Url) -> String {
+    format!("{KEYCHAIN_ACCOUNT_PREFIX}{instance}")
+}
+
+fn keychain_entry(service: &str, account: &str) -> Result<keyring::Entry> {
+    keyring::Entry::new(service, account)
         .map_err(|error| ApiError::with_reason("keychain", error.to_string()))
 }
 
 fn load_token(instance: &Url) -> Result<Option<String>> {
-    load_token_in(KEYCHAIN_SERVICE, instance.as_str())
+    load_token_in(KEYCHAIN_SERVICE, &keychain_account(instance))
 }
 
-fn load_token_in(service: &str, instance: &str) -> Result<Option<String>> {
-    match keychain_entry(service, instance)?.get_password() {
+pub(crate) fn load_token_in(service: &str, account: &str) -> Result<Option<String>> {
+    match keychain_entry(service, account)?.get_password() {
         Ok(raw) => {
             let trimmed = raw.trim().to_owned();
             Ok((!trimmed.is_empty()).then_some(trimmed))
@@ -360,25 +364,25 @@ fn load_token_in(service: &str, instance: &str) -> Result<Option<String>> {
 }
 
 fn save_token(instance: &Url, token: &str) -> Result<()> {
-    save_token_in(KEYCHAIN_SERVICE, instance.as_str(), token)
+    save_token_in(KEYCHAIN_SERVICE, &keychain_account(instance), token)
 }
 
-fn save_token_in(service: &str, instance: &str, token: &str) -> Result<()> {
+pub(crate) fn save_token_in(service: &str, account: &str, token: &str) -> Result<()> {
     let token = token.trim();
     if token.is_empty() || !valid_token(token) {
         return Err(ApiError::new("invalid_token"));
     }
-    keychain_entry(service, instance)?
+    keychain_entry(service, account)?
         .set_password(token)
         .map_err(|error| ApiError::with_reason("keychain", error.to_string()))
 }
 
 fn delete_token(instance: &Url) -> Result<()> {
-    delete_token_in(KEYCHAIN_SERVICE, instance.as_str())
+    delete_token_in(KEYCHAIN_SERVICE, &keychain_account(instance))
 }
 
-fn delete_token_in(service: &str, instance: &str) -> Result<()> {
-    match keychain_entry(service, instance)?.delete_credential() {
+pub(crate) fn delete_token_in(service: &str, account: &str) -> Result<()> {
+    match keychain_entry(service, account)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(error) => Err(ApiError::with_reason("keychain", error.to_string())),
     }
@@ -445,7 +449,7 @@ fn valid_segment(segment: &str) -> bool {
             .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
 }
 
-fn valid_repo(project: &str) -> bool {
+pub(crate) fn valid_repo(project: &str) -> bool {
     let mut parts = project.split('/');
     match (parts.next(), parts.next(), parts.next()) {
         (Some(owner), Some(repo), None) => valid_segment(owner) && valid_segment(repo),
@@ -454,14 +458,14 @@ fn valid_repo(project: &str) -> bool {
 }
 
 #[derive(Debug, Clone)]
-struct ParsedRemote {
-    name: String,
-    host: String,
-    raw_path: String,
-    origin: Option<String>,
+pub(crate) struct ParsedRemote {
+    pub(crate) name: String,
+    pub(crate) host: String,
+    pub(crate) raw_path: String,
+    pub(crate) origin: Option<String>,
 }
 
-fn parse_remote_raw(raw: &str) -> Option<(String, String, Option<String>)> {
+pub(crate) fn parse_remote_raw(raw: &str) -> Option<(String, String, Option<String>)> {
     let trimmed = raw.trim();
     let (host, path, origin) = if trimmed.contains("://") {
         let url = Url::parse(trimmed).ok()?;
@@ -561,7 +565,7 @@ fn project_for_bound_instance(remote: &ParsedRemote, instance: &Url) -> Option<S
     valid_repo(&remote.raw_path).then(|| remote.raw_path.clone())
 }
 
-fn read_raw_remotes(path: &str) -> Result<Vec<ParsedRemote>> {
+pub(crate) fn read_raw_remotes(path: &str) -> Result<Vec<ParsedRemote>> {
     let output = git(
         Path::new(path),
         &["config", "--get-regexp", "^remote\\..*\\.url$"],
@@ -593,22 +597,24 @@ fn read_raw_remotes(path: &str) -> Result<Vec<ParsedRemote>> {
 // --- HTTP transport & error handling ---
 
 fn http_agent(state: &Forgejo) -> &ureq::Agent {
-    state.http.get_or_init(|| {
-        ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(30)))
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .tls_config(
-                ureq::tls::TlsConfig::builder()
-                    .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-                    .build(),
-            )
-            .build()
-            .into()
-    })
+    state.http.get_or_init(new_http_agent)
 }
 
-fn read_limited(mut reader: impl Read) -> std::io::Result<(Vec<u8>, bool)> {
+pub(crate) fn new_http_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(30)))
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                .build(),
+        )
+        .build()
+        .into()
+}
+
+pub(crate) fn read_limited(mut reader: impl Read) -> std::io::Result<(Vec<u8>, bool)> {
     let mut out = Vec::new();
     let mut tail: std::collections::VecDeque<u8> = std::collections::VecDeque::new();
     let mut total = 0usize;
@@ -631,7 +637,7 @@ fn read_limited(mut reader: impl Read) -> std::io::Result<(Vec<u8>, bool)> {
     Ok((out, truncated))
 }
 
-fn retry_after_seconds(headers: &HashMap<String, String>) -> Option<u64> {
+pub(crate) fn retry_after_seconds(headers: &HashMap<String, String>) -> Option<u64> {
     if let Some(value) = headers.get("retry-after") {
         let trimmed = value.trim();
         if let Ok(seconds) = trimmed.parse::<u64>() {
@@ -907,7 +913,7 @@ fn request(
     request_with_body(state, instance, method, segments, query, override_token, None)
 }
 
-fn decode<T: DeserializeOwned>(response: Response) -> Result<T> {
+pub(crate) fn decode<T: DeserializeOwned>(response: Response) -> Result<T> {
     serde_json::from_slice(&response.body).map_err(|_| ApiError::new("invalid_response"))
 }
 
@@ -2049,14 +2055,8 @@ pub async fn forgejo_pr_list(
             "merged" | "closed" => "closed",
             _ => "all",
         };
-        let search_lc = query.search.trim().to_ascii_lowercase();
-        let author_lc = query.author.trim().to_ascii_lowercase();
-        let reviewer_lc = query.reviewer.trim().to_ascii_lowercase();
         let needs_local_filter = matches!(normalized_state, "merged" | "closed")
-            || !search_lc.is_empty()
-            || !author_lc.is_empty()
-            || !reviewer_lc.is_empty()
-            || !query.branch.trim().is_empty();
+            || crate::pull_requests::has_local_filter(&query);
         let max_attempts = if needs_local_filter { 3 } else { 1 };
 
         let mut items = Vec::new();
@@ -2087,66 +2087,7 @@ pub async fn forgejo_pr_list(
                         if normalized_state != "all" && item.state != normalized_state {
                             return false;
                         }
-                        if !author_lc.is_empty()
-                            && !item
-                                .author
-                                .as_ref()
-                                .is_some_and(|u| u.username.to_ascii_lowercase() == author_lc)
-                        {
-                            return false;
-                        }
-                        if reviewer_lc == "__none__" && !item.reviewers.is_empty() {
-                            return false;
-                        }
-                        if !reviewer_lc.is_empty()
-                            && reviewer_lc != "__none__"
-                            && !item
-                                .reviewers
-                                .iter()
-                                .any(|u| u.username.to_ascii_lowercase() == reviewer_lc)
-                        {
-                            return false;
-                        }
-                        if !crate::pull_requests::matches_branch_filter(item, &query.branch) {
-                            return false;
-                        }
-                        if !search_lc.is_empty() {
-                            let reviewers = item
-                                .reviewers
-                                .iter()
-                                .map(|r| r.username.as_str())
-                                .collect::<Vec<_>>()
-                                .join(" ");
-                            let labels = item
-                                .labels
-                                .iter()
-                                .map(|l| l.name.as_str())
-                                .collect::<Vec<_>>()
-                                .join(" ");
-                            let hay = format!(
-                                "#{} !{} {} {} {} {} {} {} {}",
-                                item.number,
-                                item.number,
-                                item.title,
-                                item.source_branch,
-                                item.target_branch,
-                                item.author
-                                    .as_ref()
-                                    .map(|u| u.username.as_str())
-                                    .unwrap_or(""),
-                                item.author
-                                    .as_ref()
-                                    .and_then(|u| u.name.as_deref())
-                                    .unwrap_or(""),
-                                reviewers,
-                                labels,
-                            )
-                            .to_ascii_lowercase();
-                            if !hay.contains(&search_lc) {
-                                return false;
-                            }
-                        }
-                        true
+                        crate::pull_requests::matches_query(item, &query)
                     }),
             );
             if items.len() >= 20 {

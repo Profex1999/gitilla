@@ -426,7 +426,7 @@ export type InlineToken = {
 
 export type ParseInlineOptions = {
   imageBaseUrl?: string;
-  forgeProvider?: "github" | "gitlab" | "forgejo";
+  forgeProvider?: "github" | "gitlab" | "forgejo" | "bitbucket";
   forgeInstance?: string;
 };
 

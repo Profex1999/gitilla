@@ -649,6 +649,7 @@
   overflow-wrap: anywhere;
 }
 .pr-view .pr-error pre { margin: 6px 0 0; white-space: pre-wrap; font: var(--fs-xs) var(--mono); }
+.pr-view .pr-error .pr-action-btn { margin-top: 8px; }
 
 @media (max-width: 760px) {
   .workspace-root .repository-content.pull-requests-open.pull-requests-open { --rail-width: 44px; }
